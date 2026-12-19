@@ -16,4 +16,4 @@ const firebaseConfig = {
 
 export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app, config.firestoreDatabaseId);
+export const db = getFirestore(app, "ai-studio-25af2631-4eac-4b39-8f74-a49a2a92a3a7");

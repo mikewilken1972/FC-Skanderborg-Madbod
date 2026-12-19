@@ -1,143 +1,126 @@
 import { Day, Shift, Event, Task } from '../types';
 import { Clock } from 'lucide-react';
+import {
+  extractTaskVolunteers,
+  formatDanishDate,
+  getShiftCapacityStats,
+  getTshirtSummary,
+  getVolunteerTicketKey,
+  VolunteerTicketSummary,
+} from '../lib/volunteerUtils';
 
 interface PrintViewProps {
   printData: { type: 'day' | 'shift'; id: string; tasks: Task[] };
   days: Day[];
   shifts: Shift[];
   events: Event[];
+  ticketSummaries?: VolunteerTicketSummary[];
 }
 
-export function PrintView({ printData, days, shifts, events }: PrintViewProps) {
-  if (printData.type === 'day') {
-    const day = days.find(d => d.id === printData.id);
-    if (!day) return null;
+export function PrintView({ printData, days, shifts, events, ticketSummaries }: PrintViewProps) {
+  const ticketByKey = new Map((ticketSummaries || []).map((t) => [t.volunteerKey, t]));
+  const ticketByName = new Map(
+    (ticketSummaries || []).map((t) => [t.name.trim().toLowerCase(), t])
+  );
 
-    const event = events.find(e => e.id === day.eventId);
-    const dayShifts = shifts.filter(s => s.dayId === day.id);
+  const findTicketInfo = (v: { name: string; phone?: string; email?: string }) => {
+    const key = getVolunteerTicketKey(v);
+    return ticketByKey.get(key) || ticketByName.get(v.name.trim().toLowerCase());
+  };
+
+  const renderShiftTable = (shift: Shift, shiftTasks: Task[], day?: Day, event?: Event) => {
+    const volunteers = shiftTasks.flatMap((t) => extractTaskVolunteers(t, shift, day, event));
+    const stats = getShiftCapacityStats(shift, shiftTasks);
+    const tshirtCounts = getTshirtSummary(volunteers);
+    const tshirtSummaryText = Object.entries(tshirtCounts)
+      .filter(([, count]) => count > 0)
+      .map(([size, count]) => `${size}: ${count}`)
+      .join(' · ');
 
     return (
-      <div className="bg-white text-black p-8 min-h-screen">
-        <div className="mb-8 border-b-2 border-black pb-4">
-          <h1 className="text-3xl font-bold mb-2">Vagtplan</h1>
-          <h2 className="text-xl font-semibold capitalize">
-            {new Date(day.date).toLocaleDateString('da-DK', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-          </h2>
-          {event && <p className="text-lg text-gray-700 mt-1">Arrangement: {event.name}</p>}
-        </div>
-
-        <div className="space-y-10">
-          {dayShifts.map(shift => {
-            const shiftTasks = printData.tasks.filter(t => t.shiftId === shift.id);
-            return (
-              <div key={shift.id} className="break-inside-avoid shadow-none border border-gray-300 rounded-xl p-4">
-                <div className="border-b border-gray-200 pb-2 mb-4">
-                  <h3 className="text-xl font-bold">{shift.name}</h3>
-                  <div className="flex items-center gap-1.5 text-gray-600 mt-1 font-medium">
-                    <Clock className="w-4 h-4" />
-                    {shift.startTime} - {shift.endTime}
-                  </div>
-                </div>
-
-                {shiftTasks.length === 0 ? (
-                  <p className="text-gray-500 italic">Ingen opgaver for denne vagt.</p>
-                ) : (
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-gray-100">
-                        <th className="border p-2 font-bold w-1/3">Opgave</th>
-                        <th className="border p-2 font-bold w-1/3">Tildelt til</th>
-                        <th className="border p-2 font-bold w-1/3">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {shiftTasks.map(task => (
-                        <tr key={task.id} className="border-b border-gray-200 break-inside-avoid">
-                          <td className="border p-2">
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold">{task.title}</span>
-                              {(task.startTime || task.endTime) && (
-                                <span className="text-xs bg-gray-100 px-1 border border-gray-300 rounded font-medium whitespace-nowrap">
-                                  {task.startTime || '?'} {task.endTime && `- ${task.endTime}`}
-                                </span>
-                              )}
-                            </div>
-                            {task.description && <div className="text-sm text-gray-600 mt-1">{task.description}</div>}
-                          </td>
-                          <td className="border p-2 font-medium">{task.assignedTo || '-'}</td>
-                          <td className="border p-2 capitalize">{task.status || 'ledig'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
-
-  // Print single shift
-  const shift = shifts.find(s => s.id === printData.id);
-  if (!shift) return null;
-
-  const day = days.find(d => d.id === shift.dayId);
-  const event = day ? events.find(e => e.id === day.eventId) : null;
-  const shiftTasks = printData.tasks.filter(t => t.shiftId === shift.id);
-
-  return (
-    <div className="bg-white text-black p-8 min-h-screen">
-      <div className="mb-8 border-b-2 border-black pb-4">
-        <h1 className="text-3xl font-bold mb-2">Vagtseddel: {shift.name}</h1>
-        <div className="text-lg text-gray-700 flex flex-col gap-1">
-          {day && (
-            <p className="capitalize text-xl font-semibold text-black">
-              {new Date(day.date).toLocaleDateString('da-DK', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-            </p>
-          )}
-          <div className="flex items-center gap-1.5 font-bold">
-            <Clock className="w-5 h-5" />
-            {shift.startTime} - {shift.endTime}
+      <div key={shift.id} className="break-inside-avoid border border-gray-300 rounded-xl p-4 mb-6">
+        <div className="border-b border-gray-300 pb-2 mb-3 flex items-center justify-between">
+          <div>
+            <h3 className="text-xl font-bold">{shift.name}</h3>
+            <div className="flex items-center gap-2 text-gray-700 text-sm font-medium mt-0.5 tabular-nums">
+              <Clock className="w-4 h-4" />
+              {shift.startTime} – {shift.endTime}
+            </div>
           </div>
-          {event && <p className="mt-2">Arrangement: {event.name}</p>}
+          <div className="text-right text-sm text-gray-700 tabular-nums">
+            <div className="font-bold">
+              {stats.totalAssigned}
+              {stats.maxHelpers != null ? ` / ${stats.maxHelpers}` : ''} frivillige
+            </div>
+            <div>
+              {stats.adultCount} voksne · {stats.youthCount}
+              {stats.maxYouth != null ? ` / ${stats.maxYouth}` : ''} unge
+            </div>
+            {tshirtSummaryText && <div className="text-xs mt-0.5">T-shirts: {tshirtSummaryText}</div>}
+          </div>
         </div>
-      </div>
 
-      <div>
-        <h2 className="text-2xl font-bold mb-4">Opgaver ({shiftTasks.length})</h2>
-        {shiftTasks.length === 0 ? (
-          <p className="text-gray-500 italic">Ingen opgaver for denne vagt.</p>
+        {shift.description && shift.description.trim() && (
+          <div className="mb-3 p-2.5 bg-gray-50 border border-gray-300 rounded text-xs whitespace-pre-line">
+            <span className="font-bold">Vagtbeskrivelse: </span>
+            <span>{shift.description}</span>
+          </div>
+        )}
+
+        {shift.handoverNote && (
+          <div className="mb-3 p-2.5 bg-gray-100 border border-gray-300 rounded text-xs">
+            <span className="font-bold">Vagtleder-overlevering: </span>
+            <span>{shift.handoverNote}</span>
+          </div>
+        )}
+
+        {volunteers.length === 0 ? (
+          <p className="text-gray-500 italic text-sm">Ingen frivillige tilmeldt denne vagt endnu.</p>
         ) : (
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="bg-gray-100">
-                <th className="border-2 border-gray-300 p-3 font-bold w-1/3">Opgave & Beskrivelse</th>
-                <th className="border-2 border-gray-300 p-3 font-bold w-1/3">Tildelt til / Ansvarlig</th>
-                <th className="border-2 border-gray-300 p-3 font-bold w-1/3">Bemærkninger / Signatur</th>
+                <th className="border border-gray-300 p-2 font-bold w-8 text-center">OK</th>
+                <th className="border border-gray-300 p-2 font-bold">Navn</th>
+                <th className="border border-gray-300 p-2 font-bold">Alder / Hold / Str.</th>
+                <th className="border border-gray-300 p-2 font-bold">Opgave</th>
+                <th className="border border-gray-300 p-2 font-bold">Kontakt & Nødkontakt</th>
               </tr>
             </thead>
             <tbody>
-              {shiftTasks.map(task => (
-                <tr key={task.id} className="border-b-2 border-gray-300 break-inside-avoid">
-                  <td className="border-2 border-gray-300 p-4">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-lg">{task.title}</span>
-                      {(task.startTime || task.endTime) && (
-                        <span className="text-sm bg-gray-100 px-1 border border-gray-300 rounded font-medium whitespace-nowrap">
-                          {task.startTime || '?'} {task.endTime && `- ${task.endTime}`}
-                        </span>
-                      )}
-                    </div>
-                    {task.description && <div className="text-gray-700 mt-2">{task.description}</div>}
+              {volunteers.map((v, i) => (
+                <tr key={`${v.taskId}-${v.name}-${i}`} className="border-b border-gray-200 break-inside-avoid">
+                  <td className="border border-gray-300 p-2 text-center font-mono">
+                    {v.checkedIn ? '[X]' : '[ ]'}
                   </td>
-                  <td className="border-2 border-gray-300 p-4 font-medium text-lg">
-                    {task.assignedTo || '________________________'}
+                  <td className="border border-gray-300 p-2 font-semibold">{v.name}</td>
+                  <td className="border border-gray-300 p-2 text-xs">
+                    {v.ageGroup === 'ung' ? `Ung${v.age ? ` (${v.age})` : ' (13–17)'}` : 'Voksen'}
+                    {v.team ? ` · ${v.team}` : ''}
+                    {v.tshirtSize ? ` · Str. ${v.tshirtSize}` : ''}
                   </td>
-                  <td className="border-2 border-gray-300 p-4">
-                    {/* Empty space for signature / comments */}
-                    <div className="h-12 w-full"></div>
+                  <td className="border border-gray-300 p-2 text-xs">{v.taskTitle}</td>
+                  <td className="border border-gray-300 p-2 text-xs tabular-nums">
+                    <div>{v.phone || '-'}</div>
+                    {v.snapchat && <div>Snap: @{v.snapchat}</div>}
+                    {v.ageGroup === 'ung' && (v.emergencyContactName || v.emergencyContactPhone) && (
+                      <div className="font-semibold">
+                        Nødkontakt: {v.emergencyContactName} {v.emergencyContactPhone}
+                      </div>
+                    )}
+                    {(() => {
+                      const tInfo = findTicketInfo(v);
+                      if (!tInfo || tInfo.earnedTickets === 0) return null;
+                      return (
+                        <div className="font-bold mt-0.5">
+                          Søndagsbillet: {tInfo.earnedTickets} optjent
+                          {tInfo.remainingTickets > 0
+                            ? ` (${tInfo.remainingTickets} skal udleveres)`
+                            : ' (udleveret)'}
+                        </div>
+                      );
+                    })()}
+                    {v.note && <div className="italic text-gray-600">{v.note}</div>}
                   </td>
                 </tr>
               ))}
@@ -145,6 +128,109 @@ export function PrintView({ printData, days, shifts, events }: PrintViewProps) {
           </table>
         )}
       </div>
+    );
+  };
+
+  if (printData.type === 'day') {
+    const day = days.find((d) => d.id === printData.id);
+    if (!day) return null;
+
+    const event = events.find((e) => e.id === day.eventId);
+    const dayShifts = shifts.filter((s) => s.dayId === day.id);
+
+    return (
+      <div className="bg-white text-black p-6 min-h-screen">
+        <div className="mb-6 border-b-2 border-black pb-3">
+          <h1 className="text-2xl font-bold">FC Skanderborg Madbod — Vagtseddel</h1>
+          <h2 className="text-lg font-semibold capitalize mt-1">
+            {formatDanishDate(day.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+          </h2>
+          {event && <p className="text-sm text-gray-700 mt-0.5">Arrangement: {event.name}</p>}
+          {(day.dayManager?.name?.trim() || day.committeeResponsible?.name?.trim()) && (
+            <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-xs">
+              {day.dayManager?.name?.trim() && (
+                <div>
+                  <span className="font-bold">Dagsansvarlig: </span>
+                  <span>
+                    {day.dayManager.name}
+                    {day.dayManager.phone ? ` · tlf. ${day.dayManager.phone}` : ''}
+                  </span>
+                </div>
+              )}
+              {day.committeeResponsible?.name?.trim() && (
+                <div>
+                  <span className="font-bold">Smukfest-udvalg ansvarlig: </span>
+                  <span>
+                    {day.committeeResponsible.name}
+                    {day.committeeResponsible.phone ? ` · tlf. ${day.committeeResponsible.phone}` : ''}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+          {day.description && day.description.trim() && (
+            <div className="mt-2 p-2.5 bg-gray-100 border border-gray-300 rounded text-xs whitespace-pre-line">
+              <span className="font-bold">Dagsbeskrivelse: </span>
+              <span>{day.description}</span>
+            </div>
+          )}
+        </div>
+
+        {dayShifts.map((shift) => {
+          const shiftTasks = printData.tasks.filter((t) => t.shiftId === shift.id);
+          return renderShiftTable(shift, shiftTasks, day, event);
+        })}
+      </div>
+    );
+  }
+
+  const shift = shifts.find((s) => s.id === printData.id);
+  if (!shift) return null;
+
+  const day = days.find((d) => d.id === shift.dayId);
+  const event = day ? events.find((e) => e.id === day.eventId) : undefined;
+  const shiftTasks = printData.tasks.filter((t) => t.shiftId === shift.id);
+
+  return (
+    <div className="bg-white text-black p-6 min-h-screen">
+      <div className="mb-6 border-b-2 border-black pb-3">
+        <h1 className="text-2xl font-bold">FC Skanderborg Madbod — Vagtseddel</h1>
+        {day && (
+          <p className="capitalize text-lg font-semibold mt-1">
+            {formatDanishDate(day.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+          </p>
+        )}
+        {event && <p className="text-sm text-gray-700 mt-0.5">Arrangement: {event.name}</p>}
+        {(day?.dayManager?.name?.trim() || day?.committeeResponsible?.name?.trim()) && (
+          <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-xs">
+            {day?.dayManager?.name?.trim() && (
+              <div>
+                <span className="font-bold">Dagsansvarlig: </span>
+                <span>
+                  {day.dayManager.name}
+                  {day.dayManager.phone ? ` · tlf. ${day.dayManager.phone}` : ''}
+                </span>
+              </div>
+            )}
+            {day?.committeeResponsible?.name?.trim() && (
+              <div>
+                <span className="font-bold">Smukfest-udvalg ansvarlig: </span>
+                <span>
+                  {day.committeeResponsible.name}
+                  {day.committeeResponsible.phone ? ` · tlf. ${day.committeeResponsible.phone}` : ''}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+        {day?.description && day.description.trim() && (
+          <div className="mt-2 p-2.5 bg-gray-100 border border-gray-300 rounded text-xs whitespace-pre-line">
+            <span className="font-bold">Dagsbeskrivelse: </span>
+            <span>{day.description}</span>
+          </div>
+        )}
+      </div>
+      {renderShiftTable(shift, shiftTasks, day, event)}
     </div>
   );
 }
