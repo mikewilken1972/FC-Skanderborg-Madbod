@@ -35,6 +35,7 @@ import {
   Lock,
   Table2,
   Ticket,
+  User,
 } from 'lucide-react';
 import { AdminCreateShift } from './AdminCreateShift';
 import { PrintView } from './PrintView';
@@ -43,11 +44,15 @@ import { AdminAccountsPanel } from './AdminAccountsPanel';
 import AdminAiFixerPanel from './AdminAiFixerPanel';
 import { AdminShiftsTable } from './AdminShiftsTable';
 import { AdminTicketsPanel } from './AdminTicketsPanel';
+import { AdminVolunteerDetailView } from './AdminVolunteerDetailView';
+import { AdminEditVolunteerModal } from './AdminEditVolunteerModal';
 import { parseCSV } from '../lib/utils';
 import { initAuth, googleSignIn, getAccessToken } from '../lib/googleAuth';
 import {
+  buildVolunteerProfiles,
   buildVolunteerTicketSummaries,
   extractTaskVolunteers,
+  findVolunteerProfileKey,
   formatDanishDate,
   getHoursUntilShift,
   getShiftCapacityStats,
@@ -102,12 +107,21 @@ export function AdminView() {
   const [tasks, setTasks] = useState<Task[]>([]);
 
   // Roster filters
+  const [rosterViewMode, setRosterViewMode] = useState<'bookings' | 'people'>('bookings');
   const [rosterSearch, setRosterSearch] = useState('');
   const [rosterDayId, setRosterDayId] = useState('all');
   const [rosterShiftId, setRosterShiftId] = useState('all');
   const [rosterAgeFilter, setRosterAgeFilter] = useState<'all' | 'voksen' | 'ung'>('all');
   const [rosterOnlyMissingCheckIn, setRosterOnlyMissingCheckIn] = useState(false);
   const [rosterOnlySwaps, setRosterOnlySwaps] = useState(false);
+
+  // Single volunteer detail view & quick edit modal
+  const [selectedVolunteerKey, setSelectedVolunteerKey] = useState<string | null>(null);
+  const [editingVolunteerTarget, setEditingVolunteerTarget] = useState<{
+    volunteer: ResolvedVolunteer;
+    allMatching: ResolvedVolunteer[];
+    oldVolunteerKey?: string;
+  } | null>(null);
 
   // Sheet import state
   const [showSheetModal, setShowSheetModal] = useState(false);
@@ -247,6 +261,7 @@ export function AdminView() {
     }
     setRosterDayId('all');
     setRosterShiftId('all');
+    setSelectedVolunteerKey(null);
   }, [selectedEventId]);
 
   useEffect(() => {
@@ -350,6 +365,56 @@ export function AdminView() {
     return list;
   }, [eventShifts, eventDays, tasksByShiftId, activeEvent]);
 
+  const volunteerProfiles = useMemo(
+    () => buildVolunteerProfiles(eventVolunteers, activeEvent),
+    [eventVolunteers, activeEvent]
+  );
+
+  const selectedVolunteerProfile = useMemo(
+    () =>
+      selectedVolunteerKey
+        ? volunteerProfiles.find((p) => p.volunteerKey === selectedVolunteerKey) || null
+        : null,
+    [volunteerProfiles, selectedVolunteerKey]
+  );
+
+  const filteredProfiles = useMemo(() => {
+    const q = rosterSearch.trim().toLowerCase();
+    return volunteerProfiles.filter((p) => {
+      if (rosterAgeFilter !== 'all' && p.ageGroup !== rosterAgeFilter) return false;
+      if (rosterDayId !== 'all' && !p.bookings.some((b) => b.dayId === rosterDayId)) return false;
+      if (rosterShiftId !== 'all' && !p.bookings.some((b) => b.shiftId === rosterShiftId)) return false;
+      if (rosterOnlyMissingCheckIn && p.checkedInCount >= p.bookings.length) return false;
+      if (rosterOnlySwaps && p.swapCount === 0) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.phone.toLowerCase().includes(q) ||
+        p.email.toLowerCase().includes(q) ||
+        p.snapchat.toLowerCase().includes(q) ||
+        p.team.toLowerCase().includes(q) ||
+        p.tshirtSize.toLowerCase().includes(q)
+      );
+    });
+  }, [volunteerProfiles, rosterSearch, rosterAgeFilter, rosterDayId, rosterShiftId, rosterOnlyMissingCheckIn, rosterOnlySwaps]);
+
+  const openVolunteerProfile = (v: ResolvedVolunteer) => {
+    const key = findVolunteerProfileKey(v, volunteerProfiles);
+    if (key) {
+      setSelectedVolunteerKey(key);
+    }
+  };
+
+  const openEditForBooking = (v: ResolvedVolunteer) => {
+    const key = findVolunteerProfileKey(v, volunteerProfiles);
+    const profile = key ? volunteerProfiles.find((p) => p.volunteerKey === key) : undefined;
+    setEditingVolunteerTarget({
+      volunteer: v,
+      allMatching: profile?.bookings || [v],
+      oldVolunteerKey: profile?.volunteerKey,
+    });
+  };
+
   const ticketSummaries = useMemo(
     () => buildVolunteerTicketSummaries(eventVolunteers, activeEvent),
     [eventVolunteers, activeEvent]
@@ -360,7 +425,11 @@ export function AdminView() {
   );
 
   const eventTshirtSummary = useMemo<Record<string, number>>(() => getTshirtSummary(eventVolunteers), [eventVolunteers]);
-  const hasEventTshirts = Object.values(eventTshirtSummary).some((n) => Number(n) > 0);
+  const totalUniqueTshirts = useMemo(
+    () => (Object.values(eventTshirtSummary) as number[]).reduce((sum, n) => sum + n, 0),
+    [eventTshirtSummary]
+  );
+  const hasEventTshirts = totalUniqueTshirts > 0;
 
   // Shifts starting within 28 hours that still need a 24h reminder
   const dueReminderShifts = useMemo(() => {
@@ -1362,14 +1431,19 @@ export function AdminView() {
               ].filter((t) => t.visible)
             ).map((tab) => {
               const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
+              const isActive = !selectedVolunteerProfile && activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => {
+                    setSelectedVolunteerKey(null);
+                    setActiveTab(tab.id);
+                  }}
                   className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    isActive ? 'bg-blue-900 text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    isActive
+                      ? 'bg-blue-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -1379,6 +1453,18 @@ export function AdminView() {
             })}
           </div>
 
+          {/* SINGLE VOLUNTEER DETAIL VIEW */}
+          {selectedVolunteerProfile ? (
+            <AdminVolunteerDetailView
+              profile={selectedVolunteerProfile}
+              allProfiles={volunteerProfiles}
+              activeEvent={activeEvent}
+              onSelectProfileKey={(key) => setSelectedVolunteerKey(key)}
+              onBack={() => setSelectedVolunteerKey(null)}
+              onToggleCheckIn={handleToggleRosterCheckIn}
+            />
+          ) : (
+            <>
           {/* TAB 1: ROSTER & CHECK-IN */}
           {activeTab === 'roster' && (
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
@@ -1387,22 +1473,48 @@ export function AdminView() {
               <div>
                 <h2 className="text-lg font-bold text-slate-900">Tilmeldte frivillige & Fremmøde</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Søg på navn, mobil, e-mail, Snapchat eller hold. Klik på tjek-ind når en frivillig møder på vagt.
+                  Klik på en frivilligs navn for at se brugerens samlede vagter og data, eller klik på Ret for at opdatere oplysninger.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  openMessagesForScope(
-                    rosterShiftId !== 'all' ? 'shift' : rosterDayId !== 'all' ? 'day' : 'all',
-                    rosterDayId !== 'all' ? rosterDayId : '',
-                    rosterShiftId !== 'all' ? rosterShiftId : ''
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-yellow-400 hover:bg-yellow-500 text-blue-950 font-bold text-xs rounded-xl transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
-              >
-                <MessageSquare className="w-3.5 h-3.5" /> Send besked til valgt visning
-              </button>
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <div className="inline-flex bg-slate-100 p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setRosterViewMode('bookings')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      rosterViewMode === 'bookings'
+                        ? 'bg-blue-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Vagttilmeldinger ({eventVolunteers.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRosterViewMode('people')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      rosterViewMode === 'people'
+                        ? 'bg-blue-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Unikke brugere ({volunteerProfiles.length})
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openMessagesForScope(
+                      rosterShiftId !== 'all' ? 'shift' : rosterDayId !== 'all' ? 'day' : 'all',
+                      rosterDayId !== 'all' ? rosterDayId : '',
+                      rosterShiftId !== 'all' ? rosterShiftId : ''
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-yellow-400 hover:bg-yellow-500 text-blue-950 font-bold text-xs rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" /> Send besked
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
@@ -1479,14 +1591,16 @@ export function AdminView() {
                 </label>
               </div>
               <span className="tabular-nums font-semibold">
-                Viser {filteredRoster.length} af {eventVolunteers.length} tilmeldinger
+                {rosterViewMode === 'bookings'
+                  ? `Viser ${filteredRoster.length} af ${eventVolunteers.length} tilmeldinger (${volunteerProfiles.length} unikke)`
+                  : `Viser ${filteredProfiles.length} af ${volunteerProfiles.length} unikke frivillige`}
               </span>
             </div>
 
             {hasEventTshirts && (
               <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs text-slate-600 tabular-nums">
                 <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
-                  <Shirt className="w-3.5 h-3.5 text-blue-800" /> T-shirts i alt:
+                  <Shirt className="w-3.5 h-3.5 text-blue-800" /> T-shirts i alt ({totalUniqueTshirts} stk · 1 pr. frivillig):
                 </span>
                 {(Object.entries(eventTshirtSummary) as [string, number][])
                   .filter(([, count]) => count > 0)
@@ -1502,7 +1616,129 @@ export function AdminView() {
             )}
           </div>
 
-          {filteredRoster.length === 0 ? (
+          {rosterViewMode === 'people' ? (
+            filteredProfiles.length === 0 ? (
+              <div className="py-14 text-center text-sm text-slate-500">
+                Ingen frivillige matcher dine filtre.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                      <th className="py-3 px-4">Frivillig</th>
+                      <th className="py-3 px-4">Alder & T-shirt (1 stk)</th>
+                      <th className="py-3 px-4">Vagter & Billetter</th>
+                      <th className="py-3 px-4">Kontakt</th>
+                      <th className="py-3 px-4 text-right">Handlinger</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredProfiles.map((p) => (
+                      <tr key={p.volunteerKey} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-4 align-top">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedVolunteerKey(p.volunteerKey)}
+                            className="font-bold text-blue-900 hover:underline text-left cursor-pointer"
+                          >
+                            {p.name}
+                          </button>
+                          <div className="text-xs text-slate-500 mt-0.5">
+                            {p.team || 'Intet hold angivet'}
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-4 align-top whitespace-nowrap">
+                          <div className={`text-xs font-semibold ${p.ageGroup === 'ung' ? 'text-blue-800' : 'text-slate-700'}`}>
+                            {p.ageGroup === 'ung' ? `Ung${p.age ? ` (${p.age})` : ' (13–17)'}` : 'Voksen'}
+                          </div>
+                          <div className="text-xs font-mono text-slate-500 mt-0.5">
+                            {p.tshirtSize ? `Str. ${p.tshirtSize}` : 'Ingen str.'}
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-4 align-top whitespace-nowrap tabular-nums">
+                          <div className="font-semibold text-slate-900">
+                            {p.uniqueShiftCount} {p.uniqueShiftCount === 1 ? 'vagt' : 'vagter'}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {p.checkedInCount}/{p.bookings.length} mødt
+                            {p.earnedTickets > 0 ? ` · ${p.earnedTickets} søndagsbillet${p.earnedTickets > 1 ? 'ter' : ''}` : ''}
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-4 align-top">
+                          <div className="flex flex-col gap-1 text-xs">
+                            {p.phone && (
+                              <a
+                                href={`tel:${p.phone.replace(/\s+/g, '')}`}
+                                className="inline-flex items-center gap-1.5 text-blue-800 hover:underline font-medium tabular-nums"
+                              >
+                                <Phone className="w-3.5 h-3.5 text-slate-400" /> {p.phone}
+                              </a>
+                            )}
+                            {p.email && (
+                              <a
+                                href={`mailto:${p.email}`}
+                                className="inline-flex items-center gap-1.5 text-slate-700 hover:text-blue-800 hover:underline"
+                              >
+                                <Mail className="w-3.5 h-3.5 text-slate-400" /> {p.email}
+                              </a>
+                            )}
+                            {!p.phone && !p.email && (
+                              <span className="text-slate-400 italic">Ingen kontaktinfo</span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-4 align-top text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedVolunteerKey(p.volunteerKey)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-900 hover:bg-blue-950 text-white transition-colors cursor-pointer"
+                            >
+                              <User className="w-3.5 h-3.5" /> Se vagter
+                            </button>
+                            {p.bookings[0] && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingVolunteerTarget({
+                                    volunteer: {
+                                      ...p.bookings[0],
+                                      name: p.name,
+                                      ageGroup: p.ageGroup,
+                                      age: p.age,
+                                      phone: p.phone,
+                                      email: p.email,
+                                      snapchat: p.snapchat,
+                                      team: p.team,
+                                      tshirtSize: p.tshirtSize,
+                                      emergencyContactName: p.emergencyContactName,
+                                      emergencyContactPhone: p.emergencyContactPhone,
+                                      note: p.note,
+                                    },
+                                    allMatching: p.bookings,
+                                    oldVolunteerKey: p.volunteerKey,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 transition-colors cursor-pointer"
+                                title="Ret brugerdata"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" /> Ret
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : filteredRoster.length === 0 ? (
             <div className="py-14 text-center text-sm text-slate-500">
               Ingen tilmeldinger matcher dine filtre.
             </div>
@@ -1515,11 +1751,16 @@ export function AdminView() {
                     <th className="py-3 px-4">Alder & Str.</th>
                     <th className="py-3 px-4">Dato & Vagt</th>
                     <th className="py-3 px-4">Kontakt & Nødkontakt</th>
-                    <th className="py-3 px-4 text-right">Fremmøde</th>
+                    <th className="py-3 px-4 text-right">Handlinger</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredRoster.map((v, idx) => (
+                  {filteredRoster.map((v, idx) => {
+                    const pKey = findVolunteerProfileKey(v, volunteerProfiles);
+                    const pShiftCount = pKey
+                      ? volunteerProfiles.find((p) => p.volunteerKey === pKey)?.uniqueShiftCount || 1
+                      : 1;
+                    return (
                     <tr
                       key={`${v.taskId}-${v.name}-${idx}`}
                       className={`hover:bg-slate-50/80 transition-colors ${
@@ -1527,8 +1768,20 @@ export function AdminView() {
                       }`}
                     >
                       <td className="py-3 px-4 align-top">
-                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                          <span>{v.name}</span>
+                        <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openVolunteerProfile(v)}
+                            className="text-blue-950 hover:text-blue-700 hover:underline text-left cursor-pointer"
+                            title="Se alle vagter og data for denne bruger"
+                          >
+                            {v.name}
+                          </button>
+                          {pShiftCount > 1 && (
+                            <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                              · {pShiftCount} vagter
+                            </span>
+                          )}
                           {v.swapRequest?.active && (
                             <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-amber-800">
                               <ArrowLeftRight className="w-3 h-3" /> Søger afløser
@@ -1616,21 +1869,32 @@ export function AdminView() {
                       </td>
 
                       <td className="py-3 px-4 align-top text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleRosterCheckIn(v)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                            v.checkedIn
-                              ? 'bg-green-600 text-white border-green-600 hover:bg-green-700'
-                              : 'bg-white text-slate-700 border-slate-300 hover:border-green-500 hover:text-green-700'
-                          }`}
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {v.checkedIn ? 'Mødt op' : 'Tjek ind'}
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditForBooking(v)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 transition-colors cursor-pointer"
+                            title="Ret brugerdata"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" /> Ret
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRosterCheckIn(v)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                              v.checkedIn
+                                ? 'bg-green-600 text-white border-green-600 hover:bg-green-700'
+                                : 'bg-white text-slate-700 border-slate-300 hover:border-green-500 hover:text-green-700'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {v.checkedIn ? 'Mødt op' : 'Tjek ind'}
+                          </button>
+                        </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1906,6 +2170,8 @@ export function AdminView() {
                               ticketSummaries={ticketSummaries}
                               onPrint={() => handlePrintShift(shift.id)}
                               onMessageShift={(shiftId) => openMessagesForScope('shift', day.id, shiftId)}
+                              onSelectVolunteer={openVolunteerProfile}
+                              onEditVolunteer={openEditForBooking}
                             />
                             <AdminCreateTask shift={shift} allShifts={eventShifts} />
                           </div>
@@ -1939,6 +2205,7 @@ export function AdminView() {
           eventDays={eventDays}
           eventShifts={eventShifts}
           ticketSummaries={ticketSummaries}
+          onSelectVolunteerKey={(key) => setSelectedVolunteerKey(key)}
         />
       )}
 
@@ -2072,7 +2339,20 @@ export function AdminView() {
 
           {/* TAB 6: ADMIN ACCOUNTS & AUDIT LOG */}
           {activeTab === 'admins' && canManageAdmins && <AdminAccountsPanel events={events} />}
+            </>
+          )}
         </>
+      )}
+
+      {/* QUICK EDIT VOLUNTEER DATA MODAL */}
+      {editingVolunteerTarget && (
+        <AdminEditVolunteerModal
+          volunteer={editingVolunteerTarget.volunteer}
+          allMatchingBookings={editingVolunteerTarget.allMatching}
+          activeEvent={activeEvent}
+          oldVolunteerKey={editingVolunteerTarget.oldVolunteerKey}
+          onClose={() => setEditingVolunteerTarget(null)}
+        />
       )}
 
       {/* MODALS */}

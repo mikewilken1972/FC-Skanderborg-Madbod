@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { addDoc, collection, doc, getDoc, updateDoc } from 'firebase/firestore';
-import { X, CheckCircle2, CalendarPlus, AlertCircle, User, Users, Clock, ShieldAlert } from 'lucide-react';
+import { X, CheckCircle2, CalendarPlus, AlertCircle, User, Users, Clock, ShieldAlert, LogIn } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { AgeGroup, Day, Event, Shift, Task, TshirtSize, VolunteerContact, WaitlistEntry } from '../types';
 import {
@@ -12,6 +13,7 @@ import {
   formatDanishDate,
 } from '../lib/volunteerUtils';
 import { useAdminAuth } from '../lib/adminAuth';
+import { useVolunteerAuth } from '../lib/volunteerAuth';
 
 interface VolunteerSignupModalProps {
   shift: Shift;
@@ -39,6 +41,8 @@ export function VolunteerSignupModal({
   onClose,
 }: VolunteerSignupModalProps) {
   const { logAdminAction } = useAdminAuth();
+  const { volunteerUser, displayName: authDisplayName } = useVolunteerAuth();
+  const location = useLocation();
 
   const [mode, setMode] = useState<'signup' | 'waitlist'>(
     !isAdminMode && stats.isFull ? 'waitlist' : initialMode
@@ -66,16 +70,24 @@ export function VolunteerSignupModal({
     queuePosition?: number;
   } | null>(null);
 
-  // Pre-fill saved volunteer profile when booking as a volunteer
+  // Pre-fill saved volunteer profile & logged-in Firebase account when booking as a volunteer
   useEffect(() => {
     if (isAdminMode) return;
+    let savedName = '';
+    let savedEmail = '';
     try {
       const saved = localStorage.getItem(PROFILE_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed.name) setName(parsed.name);
+        if (parsed.name) {
+          savedName = parsed.name;
+          setName(parsed.name);
+        }
         if (parsed.phone) setPhone(parsed.phone);
-        if (parsed.email) setEmail(parsed.email);
+        if (parsed.email) {
+          savedEmail = parsed.email;
+          setEmail(parsed.email);
+        }
         if (parsed.snapchat) setSnapchat(parsed.snapchat);
         if (parsed.team) setTeam(parsed.team);
         if (parsed.tshirtSize) setTshirtSize(parsed.tshirtSize);
@@ -91,7 +103,13 @@ export function VolunteerSignupModal({
     } catch {
       // Ignore invalid localStorage
     }
-  }, [isAdminMode, stats.isYouthFull, mode]);
+    if (volunteerUser) {
+      if (!savedName && authDisplayName) setName(authDisplayName);
+      if (volunteerUser.email && (!savedEmail || savedEmail !== volunteerUser.email)) {
+        setEmail(volunteerUser.email);
+      }
+    }
+  }, [isAdminMode, stats.isYouthFull, mode, volunteerUser, authDisplayName]);
 
   const availablePredefinedTasks = tasks.filter((t) => {
     if (t.isDirectBooking) return false;
@@ -176,6 +194,7 @@ export function VolunteerSignupModal({
 
         const entry: WaitlistEntry = {
           id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          ...(!isAdminMode && volunteerUser ? { userId: volunteerUser.uid } : {}),
           name: trimmedName,
           ageGroup,
           age: ageGroup === 'ung' ? age.trim() || '13-17' : age.trim() || '18+',
@@ -236,6 +255,7 @@ export function VolunteerSignupModal({
     setSubmitting(true);
     try {
       const contact: VolunteerContact = {
+        ...(!isAdminMode && volunteerUser ? { userId: volunteerUser.uid } : {}),
         name: trimmedName,
         ageGroup,
         age: ageGroup === 'ung' ? age.trim() || '13-17' : age.trim() || '18+',
@@ -404,6 +424,21 @@ export function VolunteerSignupModal({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
+            {/* Optional volunteer login helper */}
+            {!isAdminMode && !volunteerUser && (
+              <div className="flex items-center justify-between gap-2 text-xs bg-blue-50/70 border border-blue-200 text-blue-950 px-3.5 py-2 rounded-xl">
+                <span>Har du en frivillig-bruger?</span>
+                <Link
+                  to="/login"
+                  state={{ from: location.pathname }}
+                  onClick={onClose}
+                  className="inline-flex items-center gap-1 font-bold text-blue-800 hover:underline whitespace-nowrap"
+                >
+                  <LogIn className="w-3.5 h-3.5" /> Log ind / Opret
+                </Link>
+              </div>
+            )}
+
             {/* Capacity summary line */}
             <div
               className={`flex flex-wrap items-center gap-x-4 gap-y-1 text-xs rounded-xl px-3.5 py-2.5 tabular-nums border ${

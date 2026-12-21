@@ -173,6 +173,7 @@ export function extractTaskVolunteers(
     const ageGroup: AgeGroup = structured?.ageGroup || legacy.ageGroup || 'voksen';
 
     return {
+      userId: structured?.userId,
       name,
       ageGroup,
       age: structured?.age || legacy.age,
@@ -266,16 +267,69 @@ export function formatDanishDate(dateStr: string, opts?: Intl.DateTimeFormatOpti
   return dateObj.toLocaleDateString('da-DK', opts || { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
-export function getTshirtSummary(volunteers: { tshirtSize?: TshirtSize }[]): Record<string, number> {
+export interface TshirtVolunteerInput {
+  name?: string;
+  phone?: string;
+  email?: string;
+  userId?: string;
+  tshirtSize?: TshirtSize;
+}
+
+export function getTshirtSummary(volunteers: TshirtVolunteerInput[]): Record<string, number> {
   const counts: Record<string, number> = {};
   TSHIRT_SIZES.forEach((s) => {
     if (s) counts[s] = 0;
   });
-  volunteers.forEach((v) => {
-    if (v.tshirtSize && counts[v.tshirtSize] !== undefined) {
-      counts[v.tshirtSize]++;
+
+  // Deduplicate by unique volunteer: each volunteer receives only 1 T-shirt regardless of shift count
+  const personTshirt = new Map<string, TshirtSize>();
+  const nameToKey = new Map<string, string>();
+  const uidToKey = new Map<string, string>();
+
+  const ordered = [...volunteers].sort((a, b) => {
+    const scoreA =
+      (cleanPhoneNumber(a.phone).length >= 8 ? 4 : 0) +
+      (a.email?.includes('@') ? 2 : 0) +
+      (a.userId ? 1 : 0);
+    const scoreB =
+      (cleanPhoneNumber(b.phone).length >= 8 ? 4 : 0) +
+      (b.email?.includes('@') ? 2 : 0) +
+      (b.userId ? 1 : 0);
+    return scoreB - scoreA;
+  });
+
+  ordered.forEach((v, idx) => {
+    const normName = (v.name || '').trim().toLowerCase();
+    let key =
+      v.name || v.phone || v.email
+        ? getVolunteerTicketKey({ name: v.name || '', phone: v.phone, email: v.email })
+        : `anon_${idx}`;
+
+    if (v.userId && uidToKey.has(v.userId)) {
+      key = uidToKey.get(v.userId)!;
+    } else if (key.startsWith('name_') && normName && nameToKey.has(normName)) {
+      key = nameToKey.get(normName)!;
+    } else {
+      if (v.userId && !uidToKey.has(v.userId)) {
+        uidToKey.set(v.userId, key);
+      }
+      if (!key.startsWith('name_') && normName && !nameToKey.has(normName)) {
+        nameToKey.set(normName, key);
+      }
+    }
+
+    const existingSize = personTshirt.get(key);
+    if (!existingSize && v.tshirtSize && counts[v.tshirtSize] !== undefined) {
+      personTshirt.set(key, v.tshirtSize);
     }
   });
+
+  personTshirt.forEach((size) => {
+    if (size && counts[size] !== undefined) {
+      counts[size]++;
+    }
+  });
+
   return counts;
 }
 
@@ -508,4 +562,196 @@ export function buildVolunteerTicketSummaries(
 
   return summaries;
 }
+
+export interface VolunteerProfile {
+  volunteerKey: string;
+  userId?: string;
+  name: string;
+  ageGroup: AgeGroup;
+  age: string;
+  phone: string;
+  email: string;
+  snapchat: string;
+  team: string;
+  tshirtSize: TshirtSize; // Max 1 T-shirt per unique volunteer
+  emergencyContactName: string;
+  emergencyContactPhone: string;
+  note: string;
+  bookings: ResolvedVolunteer[];
+  uniqueShiftCount: number;
+  checkedInCount: number;
+  swapCount: number;
+  earnedTickets: number;
+  handedOutCount: number;
+  remainingTickets: number;
+  handedOutAt?: string;
+  handedOutBy?: string;
+}
+
+export function buildVolunteerProfiles(
+  volunteers: ResolvedVolunteer[],
+  event?: Event
+): VolunteerProfile[] {
+  const handouts = event?.ticketHandouts || {};
+  const byKey = new Map<
+    string,
+    {
+      volunteerKey: string;
+      userId?: string;
+      name: string;
+      ageGroup: AgeGroup;
+      age: string;
+      phone: string;
+      email: string;
+      snapchat: string;
+      team: string;
+      tshirtSize: TshirtSize;
+      emergencyContactName: string;
+      emergencyContactPhone: string;
+      note: string;
+      bookings: ResolvedVolunteer[];
+      shiftIds: Set<string>;
+    }
+  >();
+
+  const nameToKey = new Map<string, string>();
+  const uidToKey = new Map<string, string>();
+
+  const ordered = [...volunteers].sort((a, b) => {
+    const scoreA =
+      (cleanPhoneNumber(a.phone).length >= 8 ? 4 : 0) +
+      (a.email?.includes('@') ? 2 : 0) +
+      (a.userId ? 1 : 0);
+    const scoreB =
+      (cleanPhoneNumber(b.phone).length >= 8 ? 4 : 0) +
+      (b.email?.includes('@') ? 2 : 0) +
+      (b.userId ? 1 : 0);
+    return scoreB - scoreA;
+  });
+
+  ordered.forEach((v) => {
+    const normName = v.name.trim().toLowerCase();
+    let key = getVolunteerTicketKey(v);
+
+    if (v.userId && uidToKey.has(v.userId)) {
+      key = uidToKey.get(v.userId)!;
+    } else if (key.startsWith('name_') && normName && nameToKey.has(normName)) {
+      key = nameToKey.get(normName)!;
+    } else {
+      if (v.userId && !uidToKey.has(v.userId)) {
+        uidToKey.set(v.userId, key);
+      }
+      if (!key.startsWith('name_') && normName && !nameToKey.has(normName)) {
+        nameToKey.set(normName, key);
+      }
+    }
+
+    let entry = byKey.get(key);
+    if (!entry) {
+      entry = {
+        volunteerKey: key,
+        userId: v.userId,
+        name: v.name.trim(),
+        ageGroup: v.ageGroup || 'voksen',
+        age: v.age || '',
+        phone: v.phone || '',
+        email: v.email || '',
+        snapchat: v.snapchat || '',
+        team: v.team || '',
+        tshirtSize: (v.tshirtSize || '') as TshirtSize,
+        emergencyContactName: v.emergencyContactName || '',
+        emergencyContactPhone: v.emergencyContactPhone || '',
+        note: v.note || '',
+        bookings: [],
+        shiftIds: new Set(),
+      };
+      byKey.set(key, entry);
+    } else {
+      if (!entry.userId && v.userId) entry.userId = v.userId;
+      if (!entry.age && v.age) entry.age = v.age;
+      if (v.ageGroup === 'ung' && entry.ageGroup !== 'ung') entry.ageGroup = 'ung';
+      if (!entry.phone && v.phone) entry.phone = v.phone;
+      if (!entry.email && v.email) entry.email = v.email;
+      if (!entry.snapchat && v.snapchat) entry.snapchat = v.snapchat;
+      if (!entry.team && v.team) entry.team = v.team;
+      if (!entry.tshirtSize && v.tshirtSize) entry.tshirtSize = v.tshirtSize;
+      if (!entry.emergencyContactName && v.emergencyContactName) {
+        entry.emergencyContactName = v.emergencyContactName;
+      }
+      if (!entry.emergencyContactPhone && v.emergencyContactPhone) {
+        entry.emergencyContactPhone = v.emergencyContactPhone;
+      }
+      if (!entry.note && v.note) entry.note = v.note;
+    }
+
+    entry.bookings.push(v);
+    entry.shiftIds.add(v.shiftId);
+  });
+
+  const profiles: VolunteerProfile[] = [];
+  byKey.forEach((entry) => {
+    entry.bookings.sort((a, b) => {
+      const d = (a.dayDate || '').localeCompare(b.dayDate || '');
+      if (d !== 0) return d;
+      return (a.shiftStartTime || '').localeCompare(b.shiftStartTime || '');
+    });
+
+    const uniqueShiftCount = entry.shiftIds.size;
+    const checkedInCount = entry.bookings.filter((b) => b.checkedIn).length;
+    const swapCount = entry.bookings.filter((b) => b.swapRequest?.active).length;
+    const earnedTickets = calculateEarnedSundayTickets(uniqueShiftCount);
+    const handout = handouts[entry.volunteerKey];
+    const handedOutCount = Math.max(0, handout?.handedOutCount || 0);
+    const remainingTickets = Math.max(0, earnedTickets - handedOutCount);
+
+    profiles.push({
+      volunteerKey: entry.volunteerKey,
+      userId: entry.userId,
+      name: entry.name,
+      ageGroup: entry.ageGroup,
+      age: entry.age,
+      phone: entry.phone,
+      email: entry.email,
+      snapchat: entry.snapchat,
+      team: entry.team,
+      tshirtSize: entry.tshirtSize,
+      emergencyContactName: entry.emergencyContactName,
+      emergencyContactPhone: entry.emergencyContactPhone,
+      note: entry.note,
+      bookings: entry.bookings,
+      uniqueShiftCount,
+      checkedInCount,
+      swapCount,
+      earnedTickets,
+      handedOutCount,
+      remainingTickets,
+      handedOutAt: handout?.handedOutAt,
+      handedOutBy: handout?.handedOutBy,
+    });
+  });
+
+  profiles.sort((a, b) => a.name.localeCompare(b.name, 'da-DK'));
+  return profiles;
+}
+
+export function findVolunteerProfileKey(
+  v: { userId?: string; name: string; phone?: string; email?: string },
+  profiles: VolunteerProfile[]
+): string | null {
+  if (v.userId) {
+    const byUid = profiles.find((p) => p.userId === v.userId);
+    if (byUid) return byUid.volunteerKey;
+  }
+  const directKey = getVolunteerTicketKey(v);
+  const byKey = profiles.find((p) => p.volunteerKey === directKey);
+  if (byKey) return byKey.volunteerKey;
+
+  const normName = v.name.trim().toLowerCase();
+  if (normName) {
+    const byName = profiles.find((p) => p.name.trim().toLowerCase() === normName);
+    if (byName) return byName.volunteerKey;
+  }
+  return null;
+}
+
 

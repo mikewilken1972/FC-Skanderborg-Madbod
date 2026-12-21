@@ -42,6 +42,7 @@ import {
   getShiftCapacityStats,
   formatDanishDate,
   formatContactDescription,
+  ResolvedVolunteer,
   VolunteerTicketSummary,
 } from '../lib/volunteerUtils';
 import { useAdminAuth } from '../lib/adminAuth';
@@ -57,6 +58,8 @@ interface ShiftListProps {
   ticketSummaries?: VolunteerTicketSummary[];
   onPrint?: () => void;
   onMessageShift?: (shiftId: string) => void;
+  onSelectVolunteer?: (v: ResolvedVolunteer) => void;
+  onEditVolunteer?: (v: ResolvedVolunteer) => void;
   key?: any;
 }
 
@@ -71,6 +74,8 @@ export function ShiftList({
   ticketSummaries,
   onPrint,
   onMessageShift,
+  onSelectVolunteer,
+  onEditVolunteer,
 }: ShiftListProps) {
   const { currentAdmin, logAdminAction } = useAdminAuth();
 
@@ -924,7 +929,18 @@ export function ShiftList({
                   >
                     <div className="min-w-0">
                       <div className="font-semibold text-slate-900 truncate flex items-center gap-1.5" title={v.name}>
-                        <span className="truncate">{v.name}</span>
+                        {isAdmin && onSelectVolunteer ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectVolunteer(v)}
+                            className="truncate text-blue-950 hover:text-blue-700 hover:underline text-left cursor-pointer"
+                            title="Se brugerens vagter og data"
+                          >
+                            {v.name}
+                          </button>
+                        ) : (
+                          <span className="truncate">{v.name}</span>
+                        )}
                         {v.swapRequest?.active && (
                           <span className="text-[10px] font-bold text-amber-800 shrink-0 inline-flex items-center gap-0.5">
                             <ArrowLeftRight className="w-3 h-3" /> Bytte
@@ -982,18 +998,30 @@ export function ShiftList({
                     </div>
 
                     {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCheckIn(v.taskId, v.name, Boolean(v.checkedIn))}
-                        className={`shrink-0 p-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-                          v.checkedIn
-                            ? 'bg-green-600 text-white border-green-600'
-                            : 'bg-white text-slate-400 border-slate-200 hover:text-green-700 hover:border-green-300'
-                        }`}
-                        title={v.checkedIn ? 'Mødt op (klik for at fortryde)' : 'Markér som mødt op'}
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {onEditVolunteer && (
+                          <button
+                            type="button"
+                            onClick={() => onEditVolunteer(v)}
+                            className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-blue-800 hover:border-blue-300 transition-colors cursor-pointer"
+                            title="Ret brugerdata"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCheckIn(v.taskId, v.name, Boolean(v.checkedIn))}
+                          className={`p-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                            v.checkedIn
+                              ? 'bg-green-600 text-white border-green-600'
+                              : 'bg-white text-slate-400 border-slate-200 hover:text-green-700 hover:border-green-300'
+                          }`}
+                          title={v.checkedIn ? 'Mødt op (klik for at fortryde)' : 'Markér som mødt op'}
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}

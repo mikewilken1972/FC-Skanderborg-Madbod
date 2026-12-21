@@ -18,6 +18,7 @@ import {
   ClipboardList,
   Shirt,
   ArrowLeftRight,
+  Edit2,
 } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { Shift, Task, Day, Event } from '../types';
@@ -26,8 +27,10 @@ import {
   formatDanishDate,
   getShiftCapacityStats,
   getTshirtSummary,
+  ResolvedVolunteer,
 } from '../lib/volunteerUtils';
 import { VolunteerSignupModal } from './VolunteerSignupModal';
+import { AdminEditVolunteerModal } from './AdminEditVolunteerModal';
 import { useAdminAuth } from '../lib/adminAuth';
 
 export function ShiftHelpersView() {
@@ -43,6 +46,7 @@ export function ShiftHelpersView() {
   const [searchQuery, setSearchQuery] = useState('');
   const [ageFilter, setAgeFilter] = useState<'all' | 'voksen' | 'ung' | 'missing_checkin'>('all');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingVolunteer, setEditingVolunteer] = useState<ResolvedVolunteer | null>(null);
 
   const [handoverDraft, setHandoverDraft] = useState('');
   const [savingHandover, setSavingHandover] = useState(false);
@@ -427,18 +431,28 @@ export function ShiftHelpersView() {
                     </div>
 
                     {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCheckIn(v.taskId, v.name, Boolean(v.checkedIn))}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer shrink-0 ${
-                          v.checkedIn
-                            ? 'bg-green-600 text-white border-green-600'
-                            : 'bg-white text-slate-600 border-slate-200 hover:border-green-400 hover:text-green-700'
-                        }`}
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        {v.checkedIn ? 'Mødt' : 'Tjek ind'}
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setEditingVolunteer(v)}
+                          className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-blue-800 hover:border-blue-300 transition-colors cursor-pointer"
+                          title="Ret brugerdata"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCheckIn(v.taskId, v.name, Boolean(v.checkedIn))}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                            v.checkedIn
+                              ? 'bg-green-600 text-white border-green-600'
+                              : 'bg-white text-slate-600 border-slate-200 hover:border-green-400 hover:text-green-700'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {v.checkedIn ? 'Mødt' : 'Tjek ind'}
+                        </button>
+                      </div>
                     )}
                   </div>
 
@@ -525,6 +539,14 @@ export function ShiftHelpersView() {
           stats={stats}
           isAdminMode={true}
           onClose={() => setShowAddModal(false)}
+        />
+      )}
+
+      {editingVolunteer && isAdmin && (
+        <AdminEditVolunteerModal
+          volunteer={editingVolunteer}
+          activeEvent={event || undefined}
+          onClose={() => setEditingVolunteer(null)}
         />
       )}
     </div>

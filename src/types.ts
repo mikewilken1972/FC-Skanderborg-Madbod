@@ -41,6 +41,7 @@ export interface Day {
 
 export interface WaitlistEntry {
   id: string;
+  userId?: string;
   name: string;
   ageGroup: AgeGroup;
   age?: string;
@@ -81,6 +82,7 @@ export interface SwapRequest {
 }
 
 export interface VolunteerContact {
+  userId?: string;
   name: string;
   ageGroup: AgeGroup;
   age?: string;

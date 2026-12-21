@@ -1,17 +1,19 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { collection, query, onSnapshot } from 'firebase/firestore';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { Calendar, Search, ArrowRight, ArrowLeft, Clock, Users, ArrowLeftRight } from 'lucide-react';
+import { Calendar, Search, ArrowRight, ArrowLeft, Clock, Users, ArrowLeftRight, LogIn } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { Day, Shift, Event, Task } from '../types';
 import { ShiftList } from './ShiftList';
 import { extractTaskVolunteers, formatDanishDate, getShiftCapacityStats, isRealEvent } from '../lib/volunteerUtils';
+import { useVolunteerAuth } from '../lib/volunteerAuth';
 
 type PublicShiftFilter = 'all' | 'available' | 'youth_available';
 
 export function PublicView() {
   const { eventId } = useParams<{ eventId?: string }>();
   const navigate = useNavigate();
+  const { volunteerUser, displayName } = useVolunteerAuth();
 
   const [events, setEvents] = useState<Event[]>([]);
   const [days, setDays] = useState<Day[]>([]);
@@ -153,7 +155,9 @@ export function PublicView() {
         <section className="bg-blue-900 rounded-2xl p-6 sm:p-10 text-white border border-blue-950/30">
           <div className="max-w-2xl space-y-3">
             <p className="text-xs font-semibold text-yellow-300 tracking-wide">
-              FC Skanderborg · Frivillige i madboden
+              {volunteerUser
+                ? `Velkommen tilbage, ${displayName || volunteerUser.email}`
+                : 'FC Skanderborg · Frivillige i madboden'}
             </p>
             <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
               Book din frivilligvagt i madboden
@@ -168,6 +172,15 @@ export function PublicView() {
               >
                 Se mine tilmeldte vagter <ArrowRight className="w-4 h-4" />
               </Link>
+              {!volunteerUser && (
+                <Link
+                  to="/login"
+                  className="inline-flex items-center gap-2 bg-blue-800 hover:bg-blue-700 text-white border border-blue-700 font-semibold text-sm px-4 py-2.5 rounded-xl transition-colors whitespace-nowrap"
+                >
+                  <LogIn className="w-4 h-4 text-yellow-300" />
+                  Log ind / Opret bruger
+                </Link>
+              )}
               {activeSwapCount > 0 && (
                 <Link
                   to="/vagtbytte"

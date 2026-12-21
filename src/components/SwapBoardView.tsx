@@ -25,6 +25,7 @@ import {
   getShiftCapacityStats,
   isRealEvent,
 } from '../lib/volunteerUtils';
+import { useVolunteerAuth } from '../lib/volunteerAuth';
 
 const PROFILE_STORAGE_KEY = 'fcsVolunteerProfile';
 const BOOKINGS_STORAGE_KEY = 'fcsMyBookedTaskIds';
@@ -213,6 +214,7 @@ export function SwapBoardView() {
 }
 
 function TakeoverSwapModal({ offer, onClose }: { offer: SwapOffer; onClose: () => void }) {
+  const { volunteerUser, displayName: authDisplayName } = useVolunteerAuth();
   const [name, setName] = useState('');
   const [ageGroup, setAgeGroup] = useState<AgeGroup>('voksen');
   const [age, setAge] = useState('');
@@ -228,13 +230,21 @@ function TakeoverSwapModal({ offer, onClose }: { offer: SwapOffer; onClose: () =
   const [doneName, setDoneName] = useState<string | null>(null);
 
   useEffect(() => {
+    let savedName = '';
+    let savedEmail = '';
     try {
       const saved = localStorage.getItem(PROFILE_STORAGE_KEY);
       if (saved) {
         const p = JSON.parse(saved);
-        if (p.name) setName(p.name);
+        if (p.name) {
+          savedName = p.name;
+          setName(p.name);
+        }
         if (p.phone) setPhone(p.phone);
-        if (p.email) setEmail(p.email);
+        if (p.email) {
+          savedEmail = p.email;
+          setEmail(p.email);
+        }
         if (p.snapchat) setSnapchat(p.snapchat);
         if (p.team) setTeam(p.team);
         if (p.tshirtSize) setTshirtSize(p.tshirtSize);
@@ -248,7 +258,13 @@ function TakeoverSwapModal({ offer, onClose }: { offer: SwapOffer; onClose: () =
     } catch {
       // ignore
     }
-  }, [offer.adultOnly]);
+    if (volunteerUser) {
+      if (!savedName && authDisplayName) setName(authDisplayName);
+      if (volunteerUser.email && (!savedEmail || savedEmail !== volunteerUser.email)) {
+        setEmail(volunteerUser.email);
+      }
+    }
+  }, [offer.adultOnly, volunteerUser, authDisplayName]);
 
   const handleConfirmTakeover = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -299,6 +315,7 @@ function TakeoverSwapModal({ offer, onClose }: { offer: SwapOffer; onClose: () =
       }
 
       const newContact: VolunteerContact = {
+        ...(volunteerUser ? { userId: volunteerUser.uid } : {}),
         name: trimmedName,
         ageGroup,
         age: ageGroup === 'ung' ? age.trim() || '13-17' : age.trim() || '18+',

@@ -15,6 +15,9 @@ import {
   MapPin,
   X,
   Ticket,
+  LogIn,
+  LogOut,
+  User,
 } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { Day, Event, Shift, Task, WaitlistEntry } from '../types';
@@ -29,6 +32,7 @@ import {
   getVolunteerTicketKey,
   isRealEvent,
 } from '../lib/volunteerUtils';
+import { useVolunteerAuth } from '../lib/volunteerAuth';
 
 const PROFILE_STORAGE_KEY = 'fcsVolunteerProfile';
 const BOOKINGS_STORAGE_KEY = 'fcsMyBookedTaskIds';
@@ -43,6 +47,8 @@ interface MyWaitlistItem {
 }
 
 export function MyShiftsView() {
+  const { volunteerUser, displayName, providerLabel, signOutVolunteer } = useVolunteerAuth();
+
   const [events, setEvents] = useState<Event[]>([]);
   const [days, setDays] = useState<Day[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
@@ -111,8 +117,10 @@ export function MyShiftsView() {
     const queryRaw = activeLookup.trim().toLowerCase();
     const queryPhone = cleanPhoneNumber(activeLookup);
     const hasQuery = queryRaw.length >= 5;
+    const authEmail = volunteerUser?.email?.trim().toLowerCase() || '';
+    const authUid = volunteerUser?.uid || '';
 
-    if (!hasQuery && savedTaskIds.length === 0) return [];
+    if (!hasQuery && savedTaskIds.length === 0 && !authUid && !authEmail) return [];
 
     const results: ResolvedVolunteer[] = [];
 
@@ -124,6 +132,11 @@ export function MyShiftsView() {
 
       const resolved = extractTaskVolunteers(task, shift, day, event);
       resolved.forEach((v) => {
+        const matchesAuthUid = Boolean(authUid && v.userId && v.userId === authUid);
+        const matchesAuthEmail = Boolean(
+          authEmail && v.email?.trim().toLowerCase() === authEmail
+        );
+
         const matchesSavedTask =
           savedTaskIds.includes(task.id) &&
           (!savedProfile?.name || v.name.toLowerCase() === savedProfile.name.toLowerCase());
@@ -134,7 +147,7 @@ export function MyShiftsView() {
         const matchesPhone =
           hasQuery && queryPhone.length >= 8 && cleanPhoneNumber(v.phone) === queryPhone;
 
-        if (matchesSavedTask || matchesEmail || matchesPhone) {
+        if (matchesAuthUid || matchesAuthEmail || matchesSavedTask || matchesEmail || matchesPhone) {
           results.push(v);
         }
       });
@@ -147,14 +160,16 @@ export function MyShiftsView() {
     });
 
     return results;
-  }, [tasks, shifts, days, events, activeLookup, savedTaskIds, savedProfile]);
+  }, [tasks, shifts, days, events, activeLookup, savedTaskIds, savedProfile, volunteerUser]);
 
   const myWaitlist = useMemo<MyWaitlistItem[]>(() => {
     const queryRaw = activeLookup.trim().toLowerCase();
     const queryPhone = cleanPhoneNumber(activeLookup);
     const hasQuery = queryRaw.length >= 5;
+    const authEmail = volunteerUser?.email?.trim().toLowerCase() || '';
+    const authUid = volunteerUser?.uid || '';
 
-    if (!hasQuery && savedWaitlistShiftIds.length === 0) return [];
+    if (!hasQuery && savedWaitlistShiftIds.length === 0 && !authUid && !authEmail) return [];
 
     const items: MyWaitlistItem[] = [];
     shifts.forEach((shift) => {
@@ -164,6 +179,10 @@ export function MyShiftsView() {
       const event = day?.eventId ? events.find((e) => e.id === day.eventId) : events[0];
 
       list.forEach((entry, idx) => {
+        const matchesAuthUid = Boolean(authUid && entry.userId && entry.userId === authUid);
+        const matchesAuthEmail = Boolean(
+          authEmail && entry.email?.trim().toLowerCase() === authEmail
+        );
         const matchesSaved =
           savedWaitlistShiftIds.includes(shift.id) &&
           (!savedProfile?.name || entry.name.toLowerCase() === savedProfile.name.toLowerCase());
@@ -172,7 +191,7 @@ export function MyShiftsView() {
         const matchesPhone =
           hasQuery && queryPhone.length >= 8 && cleanPhoneNumber(entry.phone) === queryPhone;
 
-        if (matchesSaved || matchesEmail || matchesPhone) {
+        if (matchesAuthUid || matchesAuthEmail || matchesSaved || matchesEmail || matchesPhone) {
           items.push({ shift, day, event, entry, position: idx + 1 });
         }
       });
@@ -180,7 +199,7 @@ export function MyShiftsView() {
 
     items.sort((a, b) => (a.day?.date || '').localeCompare(b.day?.date || ''));
     return items;
-  }, [shifts, days, events, activeLookup, savedWaitlistShiftIds, savedProfile]);
+  }, [shifts, days, events, activeLookup, savedWaitlistShiftIds, savedProfile, volunteerUser]);
 
   // Shifts starting within 24 hours for an inline reminder banner
   const imminentBookings = useMemo(() => {
@@ -373,20 +392,65 @@ export function MyShiftsView() {
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
-      <div className="bg-white border border-slate-200 rounded-2xl p-6">
-        <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Mine vagter</h1>
-        <p className="text-sm text-slate-600 mt-1">
-          Find dine tilmeldte vagter og ventelistepladser ved at indtaste det mobilnummer eller den e-mail, du brugte ved tilmelding.
-        </p>
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Mine vagter</h1>
+            <p className="text-sm text-slate-600 mt-1">
+              {volunteerUser
+                ? 'Dine vagter hentes automatisk ud fra din brugerkonto. Du kan også søge på et mobilnummer nedenfor.'
+                : 'Log ind for at se alle dine vagter automatisk, eller søg med det mobilnummer eller den e-mail, du brugte ved tilmelding.'}
+            </p>
+          </div>
 
-        <form onSubmit={handleSearch} className="mt-4 flex flex-col sm:flex-row gap-2.5">
+          {volunteerUser ? (
+            <div className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 shrink-0 self-start sm:self-center">
+              <User className="w-4 h-4 text-blue-800 shrink-0" />
+              <div className="text-xs min-w-0">
+                <div className="font-bold text-slate-900 truncate max-w-[160px]">
+                  {displayName || volunteerUser.email}
+                </div>
+                <div className="text-slate-500 truncate max-w-[160px]">
+                  {volunteerUser.email} · {providerLabel}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={signOutVolunteer}
+                className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 rounded-lg transition-colors cursor-pointer"
+                title="Log ud"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+              <Link
+                to="/login"
+                state={{ from: '/mine-vagter' }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-yellow-400 hover:bg-yellow-500 text-blue-950 font-bold text-xs rounded-xl transition-colors whitespace-nowrap"
+              >
+                <LogIn className="w-3.5 h-3.5" /> Log ind
+              </Link>
+              <Link
+                to="/login?mode=register"
+                state={{ from: '/mine-vagter' }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs rounded-xl transition-colors whitespace-nowrap"
+              >
+                Opret bruger
+              </Link>
+            </div>
+          )}
+        </div>
+
+        <form onSubmit={handleSearch} className="flex flex-col sm:flex-row gap-2.5">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={lookupInput}
               onChange={(e) => setLookupInput(e.target.value)}
-              placeholder="Indtast mobilnummer (f.eks. 12345678) eller e-mail..."
+              placeholder="Søg ekstra på mobilnummer (f.eks. 12345678) eller e-mail..."
               className="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none"
             />
           </div>
