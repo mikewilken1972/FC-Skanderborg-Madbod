@@ -460,6 +460,10 @@ export function AdminView() {
       }
     });
 
+    const uniqueVolunteers = volunteerProfiles.length;
+    const uniqueYouthCount = volunteerProfiles.filter((p) => p.ageGroup === 'ung').length;
+    const uniqueAdultCount = uniqueVolunteers - uniqueYouthCount;
+
     const totalAssigned = eventVolunteers.length;
     const youthCount = eventVolunteers.filter((v) => v.ageGroup === 'ung').length;
     const adultCount = totalAssigned - youthCount;
@@ -467,6 +471,9 @@ export function AdminView() {
     const swapCount = eventVolunteers.filter((v) => v.swapRequest?.active).length;
 
     return {
+      uniqueVolunteers,
+      uniqueAdultCount,
+      uniqueYouthCount,
       totalAssigned,
       totalCapacity: hasAllCaps ? totalCapacity : null,
       adultCount,
@@ -476,7 +483,7 @@ export function AdminView() {
       totalWaitlist,
       swapCount,
     };
-  }, [eventShifts, tasksByShiftId, eventVolunteers]);
+  }, [eventShifts, tasksByShiftId, eventVolunteers, volunteerProfiles]);
 
   const rosterShiftsOptions = useMemo(() => {
     if (rosterDayId === 'all') return eventShifts;
@@ -1339,24 +1346,28 @@ export function AdminView() {
       {selectedEventId && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div className="bg-white border border-slate-200 rounded-2xl p-4">
-            <div className="text-xs font-medium text-slate-500">Tilmeldte i alt</div>
-            <div className="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">
-              {eventKpis.totalAssigned}
-              {eventKpis.totalCapacity != null && (
-                <span className="text-sm font-semibold text-slate-400"> / {eventKpis.totalCapacity}</span>
-              )}
+            <div className="text-xs font-medium text-slate-500">Tilmeldte personer</div>
+            <div className="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums flex flex-wrap items-baseline gap-x-2">
+              <span>{eventKpis.uniqueVolunteers}</span>
+              <span className="text-xs font-semibold text-slate-500">
+                · {eventKpis.totalAssigned}
+                {eventKpis.totalCapacity != null ? ` / ${eventKpis.totalCapacity}` : ''}{' '}
+                {eventKpis.totalAssigned === 1 ? 'vagt taget' : 'vagter taget'}
+              </span>
             </div>
             <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
-              {eventDays.length} dage · {eventShifts.length} vagter
+              {eventDays.length} dage · {eventShifts.length} vagter i planen
             </div>
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl p-4">
-            <div className="text-xs font-medium text-slate-500">Voksne / Unge (13–17 år)</div>
+            <div className="text-xs font-medium text-slate-500">Voksne / Unge (personer)</div>
             <div className="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">
-              {eventKpis.adultCount} <span className="text-slate-300 font-normal">/</span> {eventKpis.youthCount}
+              {eventKpis.uniqueAdultCount} <span className="text-slate-300 font-normal">/</span> {eventKpis.uniqueYouthCount}
             </div>
-            <div className="text-xs text-slate-500 mt-0.5">Fordeling på tværs af vagter</div>
+            <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+              {eventKpis.adultCount} / {eventKpis.youthCount} fordelt på vagter
+            </div>
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl p-4">
@@ -1365,7 +1376,9 @@ export function AdminView() {
               {eventKpis.checkedInCount}
               <span className="text-sm font-semibold text-slate-400"> / {eventKpis.totalAssigned}</span>
             </div>
-            <div className="text-xs text-slate-500 mt-0.5">Registreret af vagtledere</div>
+            <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+              Ud af {eventKpis.totalAssigned} {eventKpis.totalAssigned === 1 ? 'tagen vagt' : 'tagne vagter'}
+            </div>
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl p-4">
@@ -1394,7 +1407,12 @@ export function AdminView() {
           <div className="flex items-center gap-1 p-1.5 bg-white border border-slate-200 rounded-2xl overflow-x-auto">
             {(
               [
-                { id: 'roster' as AdminTab, label: `Tilmeldte (${eventVolunteers.length})`, icon: Users, visible: true },
+                {
+                  id: 'roster' as AdminTab,
+                  label: `Tilmeldte (${volunteerProfiles.length} · ${eventVolunteers.length} vagter)`,
+                  icon: Users,
+                  visible: true,
+                },
                 { id: 'schedule' as AdminTab, label: 'Vagtplan & Overlevering', icon: Calendar, visible: true },
                 { id: 'shifts_table' as AdminTab, label: `Vagtoversigt (${eventShifts.length})`, icon: Table2, visible: true },
                 {

@@ -39,8 +39,7 @@ function TopBar({ isAdminPage }: { isAdminPage: boolean }) {
           <span className="w-8 h-8 bg-yellow-400 rounded-full flex items-center justify-center font-extrabold text-xs text-blue-950 shrink-0">
             FCS
           </span>
-          <span className="hidden md:inline">FC Skanderborg Madbod 2026</span>
-          <span className="md:hidden">FCS Madbod</span>
+          <span>FC Skanderborg</span>
         </Link>
 
         {/* Zone 2: Clean single-line navigation links */}
